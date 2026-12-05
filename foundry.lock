@@ -1,4 +1,7 @@
 {
+  "lib/erc4626-tests": {
+    "rev": "ac485460e014f22807c1ff687e0b4dc3af96ee40"
+  },
   "lib/forge-std": {
     "tag": {
       "name": "v1.17.0",
