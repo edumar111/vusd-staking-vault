@@ -9,6 +9,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 /// @title SavingsVUSD (svUSD)
 /// @notice ERC-4626 savings vault for vUSD. Depositors earn a share of the interest that
@@ -24,22 +25,27 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 /// - The owner (a 2-of-3 Safe) can pause deposits, but withdrawals can never be paused.
 contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
     using SafeERC20 for IERC20;
+    using SafeCast for uint256;
 
     uint256 public constant MIN_REWARD_PERIOD = 1 days;
     uint256 public constant MAX_REWARD_PERIOD = 30 days;
 
-    /// @notice Vesting length applied to the next notifyReward().
-    uint256 public rewardPeriod;
-
-    /// @notice Rewards still to vest when the current stream started.
-    uint256 public lockedRewards;
-    /// @notice Start and end of the current reward stream.
-    uint256 public rewardStart;
-    uint256 public rewardEnd;
+    // Storage is packed in two slots. Every deposit and withdrawal reads the first one; only
+    // a deposit or withdrawal during a reward stream (and notifyReward) also reads the second.
+    // uint128 holds 3.4e20 vUSD, far beyond any possible vUSD supply; uint64 timestamps last
+    // for billions of years. Every narrowing write goes through SafeCast.
 
     /// @dev vUSD the vault accounts for: deposits plus notified rewards, minus withdrawals.
     /// Includes rewards that have not vested yet. Excludes donations.
-    uint256 private _accounted;
+    uint128 private _accounted;
+    /// @notice Start and end of the current reward stream.
+    uint64 public rewardStart;
+    uint64 public rewardEnd;
+
+    /// @notice Rewards still to vest when the current stream started.
+    uint128 public lockedRewards;
+    /// @notice Vesting length applied to the next notifyReward().
+    uint64 public rewardPeriod;
 
     event RewardNotified(uint256 amount, uint256 lockedRewards, uint256 rewardEnd);
     event RewardPeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
@@ -71,13 +77,15 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
         return _accounted - unvestedRewards();
     }
 
-    /// @notice Zero while deposits are paused (ERC-4626 requires max* to reflect limits).
-    function maxDeposit(address receiver) public view override returns (uint256) {
-        return paused() ? 0 : super.maxDeposit(receiver);
+    /// @notice Zero while deposits are paused; otherwise the room left in the uint128
+    /// accounting (ERC-4626 requires max* to reflect every limit that would make a call revert).
+    function maxDeposit(address) public view override returns (uint256) {
+        return paused() ? 0 : type(uint128).max - _accounted;
     }
 
+    /// @notice Shares worth at most maxDeposit(), rounded down so mint() never exceeds it.
     function maxMint(address receiver) public view override returns (uint256) {
-        return paused() ? 0 : super.maxMint(receiver);
+        return _convertToShares(maxDeposit(receiver), Math.Rounding.Floor);
     }
 
     /// @notice Deposits are pausable; checked first so the revert reason is EnforcedPause.
@@ -97,7 +105,7 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
         // Shares come from internal accounting, which donations cannot move.
         // slither-disable-next-line incorrect-equality
         if (shares == 0 && assets != 0) revert ZeroShares();
-        _accounted += assets;
+        _accounted += assets.toUint128();
         super._deposit(caller, receiver, assets, shares);
     }
 
@@ -106,7 +114,7 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
         internal
         override
     {
-        _accounted -= assets;
+        _accounted -= assets.toUint128();
         super._withdraw(caller, receiver, owner_, assets, shares);
     }
 
@@ -122,16 +130,18 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
     /// @notice Rewards notified but not vested yet. Rounded up, so totalAssets() rounds down.
     function unvestedRewards() public view returns (uint256) {
         // Rewards vest over days: a few seconds of timestamp drift changes nothing material.
+        uint256 end = rewardEnd;
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp >= rewardEnd) return 0;
-        return Math.mulDiv(lockedRewards, rewardEnd - block.timestamp, rewardEnd - rewardStart, Math.Rounding.Ceil);
+        if (block.timestamp >= end) return 0;
+        return Math.mulDiv(lockedRewards, end - block.timestamp, end - rewardStart, Math.Rounding.Ceil);
     }
 
     /// @notice vUSD per second currently being released to depositors (for APY displays).
     function rewardRate() external view returns (uint256) {
+        uint256 end = rewardEnd;
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp >= rewardEnd) return 0;
-        return lockedRewards / (rewardEnd - rewardStart);
+        if (block.timestamp >= end) return 0;
+        return lockedRewards / (end - rewardStart);
     }
 
     /// @notice Adds `amount` vUSD of rewards, released linearly over `rewardPeriod`. Any part of
@@ -143,11 +153,12 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
         if (totalSupply() == 0) revert NoDepositors();
 
         uint256 locked = unvestedRewards() + amount;
-        lockedRewards = locked;
-        rewardStart = block.timestamp;
-        rewardEnd = block.timestamp + rewardPeriod;
-        _accounted += amount;
-        emit RewardNotified(amount, locked, rewardEnd);
+        uint256 end = block.timestamp + rewardPeriod;
+        lockedRewards = locked.toUint128();
+        rewardStart = block.timestamp.toUint64();
+        rewardEnd = end.toUint64();
+        _accounted += amount.toUint128();
+        emit RewardNotified(amount, locked, end);
 
         IERC20(asset()).safeTransferFrom(msg.sender, address(this), amount);
     }
@@ -189,7 +200,7 @@ contract SavingsVUSD is ERC4626, Ownable2Step, Pausable {
     function _setRewardPeriod(uint256 newPeriod) private {
         if (newPeriod < MIN_REWARD_PERIOD || newPeriod > MAX_REWARD_PERIOD) revert InvalidRewardPeriod();
         uint256 oldPeriod = rewardPeriod;
-        rewardPeriod = newPeriod;
+        rewardPeriod = newPeriod.toUint64();
         emit RewardPeriodUpdated(oldPeriod, newPeriod);
     }
 }

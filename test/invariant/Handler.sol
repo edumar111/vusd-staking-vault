@@ -41,7 +41,9 @@ contract Handler is Test {
 
     function deposit(uint256 seed, uint256 assets) external {
         address a = _actor(seed);
-        assets = bound(assets, 1, 1_000_000e18);
+        uint256 max = vault.maxDeposit(a);
+        if (max == 0) return;
+        assets = bound(assets, 1, max < 1_000_000e18 ? max : 1_000_000e18);
         if (vault.previewDeposit(assets) == 0) return; // would revert with ZeroShares
         vusd.mint(a, assets);
         vm.prank(a);
@@ -52,7 +54,9 @@ contract Handler is Test {
 
     function mint(uint256 seed, uint256 shares) external {
         address a = _actor(seed);
-        shares = bound(shares, 1, 1_000_000e24);
+        uint256 max = vault.maxMint(a);
+        if (max == 0) return;
+        shares = bound(shares, 1, max < 1_000_000e24 ? max : 1_000_000e24);
         uint256 assets = vault.previewMint(shares);
         if (assets == 0) return;
         vusd.mint(a, assets);
@@ -86,7 +90,9 @@ contract Handler is Test {
 
     function notifyReward(uint256 amount) external {
         if (vault.totalSupply() == 0) return;
-        amount = bound(amount, 1, 100_000e18);
+        uint256 room = vault.maxDeposit(owner); // rewards share the uint128 accounting limit
+        if (room == 0) return;
+        amount = bound(amount, 1, room < 100_000e18 ? room : 100_000e18);
         vusd.mint(owner, amount);
         vm.prank(owner);
         vault.notifyReward(amount);

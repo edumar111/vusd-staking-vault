@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ERC20Mock} from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
+import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import {SavingsVUSD} from "../src/SavingsVUSD.sol";
 
 contract SavingsVUSDTest is Test {
@@ -116,6 +117,41 @@ contract SavingsVUSDTest is Test {
         vm.prank(safe);
         vault.unpause();
         assertGt(vault.maxDeposit(bob), 0);
+    }
+
+    // ---------- uint128 accounting limit ----------
+
+    function test_MaxDeposit_IsRoomLeftInAccounting() public {
+        assertEq(vault.maxDeposit(alice), type(uint128).max);
+        _deposit(alice, 100e18);
+        _notify(10e18);
+        assertEq(vault.maxDeposit(alice), type(uint128).max - 110e18); // rewards count too
+    }
+
+    function test_MaxDeposit_IsExactlyTheLimit() public {
+        uint256 max = vault.maxDeposit(bob);
+        vusd.mint(bob, max + 1);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(ERC4626.ERC4626ExceededMaxDeposit.selector, bob, max + 1, max));
+        vault.deposit(max + 1, bob);
+
+        vm.prank(bob);
+        vault.deposit(max, bob); // the reported maximum itself works
+        assertEq(vault.maxDeposit(bob), 0);
+        assertEq(vault.maxMint(bob), 0);
+    }
+
+    function test_MaxMint_NeverExceedsMaxDeposit() public {
+        _deposit(alice, 1_000e18);
+        _notify(70e18);
+        vm.warp(block.timestamp + 3 days); // share price above 1
+        uint256 maxShares = vault.maxMint(bob);
+        uint256 assets = vault.previewMint(maxShares);
+        assertLe(assets, vault.maxDeposit(bob));
+
+        vusd.mint(bob, assets);
+        vm.prank(bob);
+        vault.mint(maxShares, bob); // the reported maximum itself works
     }
 
     function test_Pause_OnlyOwner() public {
@@ -300,6 +336,17 @@ contract SavingsVUSDTest is Test {
         vm.prank(safe);
         vault.recoverExcess(bob);
         assertEq(vusd.balanceOf(address(vault)), 10e18);
+    }
+
+    /// @dev Packed uint64 timestamps must keep working past 2106 (where uint32 would overflow).
+    function test_Mutation_TimestampsBeyondUint32() public {
+        vm.warp(uint256(type(uint32).max) + 1);
+        _deposit(alice, 1_000e18);
+        _notify(70e18);
+        assertEq(vault.rewardStart(), uint256(type(uint32).max) + 1);
+        assertEq(vault.rewardEnd(), uint256(type(uint32).max) + 1 + PERIOD);
+        vm.warp(block.timestamp + PERIOD / 2);
+        assertApproxEqAbs(vault.totalAssets(), 1_035e18, 1);
     }
 
     // ---------- fuzz ----------
