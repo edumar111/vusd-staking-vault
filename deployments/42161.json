@@ -1,0 +1,9 @@
+{
+  "chainId": 42161,
+  "l1BlockNumber": 26565279,
+  "l2BlockNumber": 530506265,
+  "owner": "0x14aAD59c9451e179fbe1c9537655E6157424b051",
+  "rewardPeriod": 604800,
+  "savingsVUSD": "0x8b8BbFCFFe92140A63F10dC09B28fc516e179564",
+  "vaultUSD": "0xA07E235ed334e7ac3B1B1950496A6A45b68f780f"
+}
