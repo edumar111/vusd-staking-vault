@@ -1,10 +1,10 @@
-# vUSD Savings Vault
+# vUSD Staking Vault (svUSD)
 
-[![CI](https://github.com/edumar111/vusd-savings-vault/actions/workflows/test.yml/badge.svg)](https://github.com/edumar111/vusd-savings-vault/actions/workflows/test.yml)
+[![CI](https://github.com/edumar111/vusd-staking-vault/actions/workflows/test.yml/badge.svg)](https://github.com/edumar111/vusd-staking-vault/actions/workflows/test.yml)
 
-An ERC-4626 savings vault for **vUSD**, the stablecoin of [CollateralVault](https://github.com/edumar111/collateralVault) on **Arbitrum One**.
+**Stablecoin staking with real yield:** an ERC-4626 staking vault for **vUSD**, the stablecoin of [CollateralVault](https://github.com/edumar111/collateralVault) on **Arbitrum One**. Rewards stream linearly from protocol revenue and compound automatically into a liquid receipt token, svUSD.
 
-Deposit vUSD, receive **svUSD**, and earn a share of the interest that CollateralVault borrowers pay. The yield is funded only by real protocol revenue, in the spirit of MakerDAO's sDAI: no new token is printed to pay it.
+**vUSD staking:** deposit vUSD, receive **svUSD**, and earn a share of the interest that CollateralVault borrowers pay. The yield is funded only by real protocol revenue, in the spirit of MakerDAO's sDAI: no new token is printed to pay it.
 
 > **Unaudited demo.** The contract is extensively tested (unit, ERC-4626 property, fuzz, invariant, mutation and symbolic testing, plus fork tests against Arbitrum One) but has **not** been externally audited. Only deposit what you can afford to lose.
 
@@ -57,6 +57,60 @@ value of your svUSD = your shares × totalAssets() / totalSupply()
 ```
 
 Example: you deposit 1,000 vUSD. The Safe adds a 70 vUSD reward and you are the only saver. After 7 days your svUSD is worth **1,070 vUSD**. Withdrawing *is* claiming: `redeem` returns your deposit plus everything earned, and `withdraw(70 vUSD)` takes only the earnings and leaves the rest saving. Earnings keep compounding, svUSD can be transferred (the earnings go with it), and any ERC-4626-aware wallet or protocol understands it.
+
+### Is this staking?
+Yes: it is **staking of vUSD**, in the form of a savings vault. You lock your vUSD in a contract and earn rewards for it. Compared with classic staking:
+
+| | Classic staking | svUSD |
+|---|---|---|
+| Lock-up or unbonding period | Often | **None**: withdraw at any time |
+| Rewards | Often a separate token, claimed manually | **vUSD itself**, compounded automatically into the share price |
+| Where rewards come from | Often newly printed tokens (inflation) | **Real interest** paid by borrowers |
+| Slashing (losing part of the stake) | Possible in network staking | **None** |
+| Receipt token | Not always | **svUSD**, a transferable ERC-20 (like liquid staking tokens) |
+
+### Staking mechanics: design choices
+The design draws on the two main staking-reward models in DeFi and on the attacks known against them:
+
+| Topic | Options in DeFi | Choice here, and why |
+|---|---|---|
+| **Reward accounting** | *Reward-per-token* (Synthetix `StakingRewards`): a global accumulator plus a checkpoint per staker, updated on every stake, withdraw and claim. *Exchange rate* (ERC-4626, sDAI, xSUSHI): rewards raise the value of each share | **Exchange rate.** No per-user state to keep in sync, so no checkpoint bugs. Rewards auto-compound and the receipt token is liquid and composable with any ERC-4626 integration |
+| **Reward distribution** | Instant (the share price jumps on each top-up) or streamed over time | **Linear streaming** over `rewardPeriod` (1–30 days), like Synthetix's `rewardRate`/`periodFinish`. `totalAssets()` counts only vested rewards |
+| **Overlapping rewards** | Reset the stream, or add the new reward on top of the remaining one | **Rollover:** the unvested remainder and the new amount stream together over a fresh period, so nothing is lost or released early |
+| **Just-in-time staking** (stake right before a reward, unstake right after) | Lock-ups, withdrawal fees or streaming | **Streaming**, which defeats it without lock-ups: a JIT staker only earns for the seconds they stay |
+| **Reward-stream griefing** (anyone stretching the stream with dust top-ups) | Restrict who may add rewards | `notifyReward` is **owner-only** (the treasury Safe) and requires stakers to exist |
+| **Share inflation / first-depositor attack** | Dead shares, virtual shares, internal accounting | **Three defenses combined:** a 6-decimal virtual-share offset, internal accounting that ignores donations, and a revert on deposits worth 0 shares |
+| **Source of yield** | Token emissions (inflationary) or protocol revenue | **Protocol revenue only:** the interest CollateralVault borrowers pay, so the yield is sustainable and capped by real income |
+
+### How much do you earn per period?
+The yield is **not fixed**: it depends on how much reward the Safe adds and on how much vUSD is staked.
+
+**Per reward period (7 days):**
+```
+your earnings = reward of the period × your share of the vault
+your share    = your svUSD / total svUSD
+```
+Example: the Safe adds **7 vUSD** for the week and the vault holds 1,000 vUSD. If you staked 100 vUSD (10% of the vault), you earn **0.7 vUSD that week**, released at 0.1 vUSD per day.
+
+**Annual yield (APY), approximately:**
+```
+APY ≈ rewards added per year / vUSD staked in the vault
+```
+| Rewards per year | vUSD staked | Approximate APY |
+|---|---|---|
+| 16 vUSD | 500 | 3.2% |
+| 16 vUSD | 1,000 | 1.6% |
+| 16 vUSD | 200 | 8% |
+
+**The ceiling:** savers can never earn more than borrowers pay. With CollateralVault's debt ceiling of 1,000 vUSD at a 2% stability fee, the protocol earns **at most 20 vUSD a year**. Sharing 80% of it (16 vUSD) and keeping 20% as a reserve gives the figures above. The more vUSD is staked, the more the same reward is split, so the APY falls. These are symbolic amounts: the value of the project is the mechanism, not the money, and **no yield is promised**.
+
+**Live rate, read from the chain:**
+```
+current APY ≈ rewardRate() × 31,536,000 / totalAssets()
+```
+`rewardRate()` is the vUSD released per second during the current period (0 when no reward is active) and 31,536,000 is the number of seconds in a year. The "Save" tab of the dApp will show this figure.
+
+> **Current status:** no rewards have been added yet. The first one will come once there are borrowers paying interest and savers in the vault.
 
 ### Security design
 | Risk | Defense |
@@ -134,8 +188,8 @@ Add a reward from the Safe's Transaction Builder in one batch: `approve(SavingsV
 ## Development
 
 ```shell
-git clone --recursive https://github.com/edumar111/vusd-savings-vault.git
-cd vusd-savings-vault
+git clone --recursive https://github.com/edumar111/vusd-staking-vault.git
+cd vusd-staking-vault
 forge build
 forge test                    # fork tests are skipped unless ARBITRUM_RPC_URL is set
 ```
