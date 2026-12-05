@@ -22,6 +22,17 @@ contract SavingsVUSDPropertiesTest is ERC4626Test {
         _unlimitedAmount = false;
     }
 
+    /// @dev a16z's harness mints fully random uint256 amounts to four users, which overflows the
+    /// token supply and discards almost every input via vm.assume. Bounding them to realistic
+    /// sizes (far above any real supply) keeps the same properties while wasting no runs.
+    function setUpVault(Init memory init) public override {
+        for (uint256 i = 0; i < N; i++) {
+            init.share[i] = bound(init.share[i], 0, 1e30);
+            init.asset[i] = bound(init.asset[i], 0, 1e30);
+        }
+        super.setUpVault(init);
+    }
+
     /// @dev The default simulates yield by minting to (or burning from) the vault. This vault
     /// ignores direct transfers by design and can never lose assets, so yield is simulated the
     /// only way it happens here: a notified reward, fully vested.
