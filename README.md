@@ -17,6 +17,7 @@
 | **SavingsVUSD** (svUSD) | [`0x8b8BbFCFFe92140A63F10dC09B28fc516e179564`](https://arbiscan.io/address/0x8b8BbFCFFe92140A63F10dC09B28fc516e179564#code) |
 | VaultUSD (vUSD, the deposited asset) | [`0xA07E235ed334e7ac3B1B1950496A6A45b68f780f`](https://arbiscan.io/address/0xA07E235ed334e7ac3B1B1950496A6A45b68f780f#code) |
 | CollateralVault (mints vUSD) | [`0x4eF5d520A851f18f63dE3fe051592D981ED03F87`](https://arbiscan.io/address/0x4eF5d520A851f18f63dE3fe051592D981ED03F87#code) |
+| VusdPsm (vUSD ↔ USDC 1:1, [repo](https://github.com/edumar111/vusd-psm-swap)) | [`0xF217783704cB00D3689Ea815a5923c72dd9Dd0DC`](https://arbiscan.io/address/0xF217783704cB00D3689Ea815a5923c72dd9Dd0DC#code) |
 | **Owner / treasury** (2-of-3 Safe) | [`0x14aAD59c9451e179fbe1c9537655E6157424b051`](https://arbiscan.io/address/0x14aAD59c9451e179fbe1c9537655E6157424b051) |
 
 Verified on Arbiscan; the on-chain bytecode matches this repository's build. Ownership was transferred to the Safe in two steps and accepted. Deployment record: [`deployments/42161.json`](deployments/42161.json) (L2 block 530,506,265). Reward period: **7 days**.
@@ -37,7 +38,7 @@ flowchart LR
 
 | Contract | Role |
 |---|---|
-| **CollateralVault** ([repo](https://github.com/edumar111/collateralVault)) | Lending protocol: users lock ETH and borrow vUSD, paying a 2% yearly stability fee. That interest is minted as vUSD to the treasury. |
+| **CollateralVault** ([repo](https://github.com/edumar111/collateralVault)) | Lending protocol: users lock ETH and borrow vUSD, paying a 3.5% yearly stability fee. That interest is minted as vUSD to the treasury. |
 | **VaultUSD (vUSD)** | Standard ERC-20 stablecoin (18 decimals). Only CollateralVault can mint and burn it. It is the **asset** of the savings vault. |
 | **Treasury Safe** | 2-of-3 multisig that owns both vaults. It receives the interest, keeps a reserve, and periodically sends part of it to the savings vault as rewards. |
 | **SavingsVUSD (svUSD)** | This repository. ERC-4626 vault: holds savers' vUSD and streams rewards to them. Its shares (svUSD, 24 decimals) grow in value as rewards vest. |
@@ -98,11 +99,11 @@ APY ≈ rewards added per year / vUSD staked in the vault
 ```
 | Rewards per year | vUSD staked | Approximate APY |
 |---|---|---|
-| 16 vUSD | 500 | 3.2% |
-| 16 vUSD | 1,000 | 1.6% |
-| 16 vUSD | 200 | 8% |
+| 31.5 vUSD | 500 | 6.3% |
+| 31.5 vUSD | 1,000 | 3.15% |
+| 31.5 vUSD | 200 | 15.75% |
 
-**The ceiling:** savers can never earn more than borrowers pay. With CollateralVault's debt ceiling of 1,000 vUSD at a 2% stability fee, the protocol earns **at most 20 vUSD a year**. Sharing 80% of it (16 vUSD) and keeping 20% as a reserve gives the figures above. The more vUSD is staked, the more the same reward is split, so the APY falls. These are symbolic amounts: the value of the project is the mechanism, not the money, and **no yield is promised**.
+**The ceiling:** savers can never earn more than borrowers pay. With CollateralVault's debt ceiling of 1,000 vUSD at a 3.5% stability fee, the protocol earns **at most 35 vUSD a year**. Sharing 90% of it (31.5 vUSD) and keeping 10% as a reserve gives the figures above. In equilibrium, savers stake until the APY matches what they can earn elsewhere in dollars (around 4–5% in late 2026), which is why the fee was set at 3.5%. The more vUSD is staked, the more the same reward is split, so the APY falls. These are symbolic amounts: the value of the project is the mechanism, not the money, and **no yield is promised**.
 
 **Live rate, read from the chain:**
 ```
